@@ -1,0 +1,8 @@
+index=main (EventCode=4625 OR EventID=4625)
+| eval hostname=host, username=coalesce(TargetUserName, mvindex(Account_Name,-1)), source_ip=coalesce(IpAddress, Source_Network_Address)
+| where isnotnull(username) AND username!="-" AND isnotnull(source_ip) AND source_ip!="-"
+| bin _time span=5m
+| stats count AS failed_login_count BY _time hostname username source_ip
+| where failed_login_count>=5
+| eval window_epoch=round(_time,0)
+| table window_epoch hostname username source_ip failed_login_count

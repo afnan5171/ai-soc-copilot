@@ -4,15 +4,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-LOG_FILE = Path("logs/investigations.jsonl")
+LOG_FILE = Path(__file__).resolve().parent / "logs" / "investigations.jsonl"
 
 
 def write_log(record):
     # Create logs folder if it does not exist
-    LOG_FILE.parent.mkdir(exist_ok=True)
+    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     # Append one JSON record to the audit log
-    with open(LOG_FILE, "a") as file:
+    with open(LOG_FILE, "a", encoding="utf-8") as file:
         file.write(json.dumps(record) + "\n")
 
 
@@ -36,12 +36,17 @@ def log_investigation(alert, rule_result, ai_result, decision):
     return investigation_id
 
 
-def log_analyst_decision(investigation_id, analyst_decision):
+def log_analyst_decision(
+    investigation_id,
+    analyst_decision,
+    analyst_notes="",
+):
     record = {
         "event_type": "analyst_decision",
         "investigation_id": investigation_id,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
-        "analyst_decision": analyst_decision
+        "analyst_decision": analyst_decision,
+        "analyst_notes": analyst_notes.strip(),
     }
 
     write_log(record)

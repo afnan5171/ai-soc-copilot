@@ -17,8 +17,8 @@ The application evaluates alerts, compares rule-based and AI assessments, flags 
 - **Rule-based assessment:** Score observed indicators using deterministic detection logic.
 - **AI-assisted investigation:** Generate severity assessments, supporting evidence, suggested MITRE ATT&CK mappings, and investigation steps.
 - **Disagreement detection:** Compare rule and AI severity ratings and flag cases that warrant additional review.
-- **Human review:** Record Approve, Reject, or Escalate decisions without executing remediation.
-- **Investigation history:** Reopen pending cases and inspect previously recorded analyses and decisions.
+- **Human review:** Record Approve, Reject, or Escalate decisions with analyst notes, without executing remediation.
+- **Investigation history:** Search by alert or investigation ID, filter by review status, and reopen pending cases.
 - **Reporting and metrics:** Export investigations as JSON and track severity disagreements and pending reviews.
 - **Containerized deployment:** Run the application through Docker Compose with persistent local audit storage.
 
@@ -54,7 +54,7 @@ disagreement rate describes these saved runs, not overall AI accuracy.
 ## Architecture
 
 ```text
-Sample or uploaded JSON alert
+JSON alert or Splunk CSV summary
               ↓
        Input validation
               ↓
@@ -156,6 +156,65 @@ A shared investigation ID links each decision to its original analysis. Docker m
 
 This provides traceability for the local workflow. It is not a tamper-proof audit store: records remain editable by anyone with filesystem access.
 
+## Failed-login detection demo
+
+Choose **Splunk CSV** and upload [lab/demo.csv](lab/demo.csv) from the repository.
+The synthetic examples should score 70 (High) and 30 (Medium). Previewing a
+row is local. **Analyze alert** sends the selected summary, including the host,
+username and IP, to the configured AI provider and stores the investigation locally.
+
+For a Windows lab, collect Security events in Splunk and run
+[the search](lab/failed_logins.spl) in Search & Reporting. Check the index
+and field extractions against a 4625 event first. The search assumes the main
+index and groups failures by host, account and IP in fixed five-minute windows.
+It requires five or more attempts and omits events without a usable source.
+Export the results as CSV with the five columns in the demo. Use only lab data
+you can share with the AI provider. A failed-login cluster alone does not
+establish account compromise.
+
+The importer checks the entire file (UTF-8, up to 2 MB and 5,000 rows).
+It merges exact duplicates and rejects conflicting counts within the same
+window. A history notice identifies previously analyzed windows. Reanalysis
+is manual. The importer was tested with synthetic data. The search still
+needs verification on a live lab.
+
+## Automated Checks
+
+Run the offline tests from the project folder with dependencies installed:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The suite checks rule thresholds, review flags, input validation, audit linkage,
+analyst notes, history filtering, and dashboard failure handling. Dashboard tests
+use simulated AI responses and temporary logs: they require no API key, make no
+AI requests, and do not modify real investigation history. They do not measure
+model accuracy or prompt-injection resistance.
+
+A GitHub Actions workflow runs the same suite on pushes and pull requests using
+Python 3.12. The workflow must be pushed to GitHub before remote runs can occur.
+
+The 16 tests passed locally on Python 3.14 and in the Python 3.12 Docker
+image on December 23, 2026. The container test run had networking disabled.
+
+## Completion Checklist
+
+- [x] Local alert analysis, human review, history, and report export
+- [x] Analyst notes and history search/status filters
+- [x] Docker deployment and persistent local logs
+- [x] Offline regression tests and CI configuration
+- [x] Verify a fresh Docker build with pinned direct dependencies
+- [ ] Run the GitHub Actions workflow remotely
+- [ ] Start Splunk on the Windows lab and connect event collection
+- [ ] Normalize one Splunk detection into the Copilot alert format
+- [ ] Demonstrate a real lab detection through analysis, review, and export
+- [ ] Broaden AI evaluation and measure assisted-review time
+
+The local application is separate from the unfinished Splunk integration.
+The documented 2/3 AI evaluation result is historical and has not been rerun
+by the offline regression suite.
+
 ## Evaluation and Findings
 
 The project includes a small evaluation runner that compares actual severity ratings with predefined expectations.
@@ -198,13 +257,13 @@ This project demonstrates work across:
 
 The application is a single-user security lab prototype.
 
-- Alerts currently come from sample files or JSON uploads; Splunk is not connected yet.
+- The dashboard accepts JSON and manual CSV exports. Live Splunk connectivity is still pending.
 - AI analysis may vary and requires analyst verification.
 - Validation checks basic structure and field types, not the trustworthiness of alert content.
 - Alert data is sent to the configured AI service during analysis.
 - Authentication and production access controls are not implemented.
 - JSONL storage and review handling are not designed for concurrent analysts.
-- Dependency versions still need to be pinned.
+- Direct dependencies are pinned; transitive dependencies and the Python base image are not fully locked.
 - Broader evaluation and prompt-injection testing remain in progress.
 
 ## Roadmap

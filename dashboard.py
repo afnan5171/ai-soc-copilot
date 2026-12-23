@@ -4,6 +4,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from splunk_import import read_detections
 from rules import analyze_alert
 from decision import compare_results
 from audit import (
@@ -92,6 +93,11 @@ def show_review_form(investigation_id, location):
             ["Approve", "Reject", "Escalate"],
             index=None,
         )
+        notes = st.text_area(
+            "Analyst notes",
+            placeholder="Explain your decision and any follow-up needed.",
+            max_chars=2000,
+        )
         submitted = st.form_submit_button("Save decision")
 
     if not submitted:
@@ -112,7 +118,7 @@ def show_review_form(investigation_id, location):
         return
 
     try:
-        log_analyst_decision(investigation_id, choice)
+        log_analyst_decision(investigation_id, choice, notes)
     except OSError:
         st.error("Could not save your decision. Check the terminal.")
         traceback.print_exc()
@@ -199,6 +205,8 @@ def show_analysis(analysis):
             f"Analyst decision saved: "
             f"{saved_review.get('analyst_decision')}"
         )
+        st.write("**Analyst notes**")
+        st.text(saved_review.get("analyst_notes") or "No notes recorded.")
     else:
         st.info("An analyst decision is pending.")
         show_review_form(investigation_id, "active")
@@ -210,7 +218,7 @@ def show_alert_workspace():
 
     alert_source = st.radio(
         "Alert source",
-        ["Sample alert", "Upload JSON"],
+        ["Sample alert", "Upload JSON", "Splunk CSV"],
         horizontal=True,
     )
 
@@ -237,6 +245,34 @@ def show_alert_workspace():
             traceback.print_exc()
             return
 
+    elif alert_source == "Splunk CSV":
+        st.caption("Use the five-minute failed-login search in lab/failed_logins.spl. "
+                   "Only the selected summary goes to the AI when you click Analyze alert.")
+        upload = st.file_uploader("Upload Splunk search results", type=["csv"])
+        if upload is None:
+            st.info("Try lab/demo.csv for two synthetic detections.")
+            return
+        try:
+            detections = read_detections(upload.getvalue())
+        except ValueError as error:
+            st.error(str(error))
+            return
+        selected = st.selectbox(
+            "Choose a failed-login detection", range(len(detections)),
+            format_func=lambda i: (
+                f"{detections[i]['timestamp']} · {detections[i]['hostname']} · "
+                f"{detections[i]['username']} · {detections[i]['source_ip']} · "
+                f"{detections[i]['failed_login_count']} attempts"
+            ),
+        )
+        alert = detections[selected]
+        alert_name = alert["alert_id"]
+        previous, _ = read_history()
+        if previous is not None and any(
+            r.get("alert_id") == alert_name for r in previous.values()
+        ):
+            st.info("This login window already appears in history. Search its alert ID "
+                    "to reopen it. Analyzing again creates another investigation.")
     else:
         uploaded_file = st.file_uploader(
             "Upload a security alert",
@@ -408,7 +444,22 @@ def show_history():
 
     show_metrics(investigations, analyst_decisions)
 
-    investigation_ids = list(reversed(investigations))
+    query = st.text_input("Search alert or investigation ID").strip().casefold()
+    review_filter = st.selectbox(
+        "Review status filter", ["All", "Pending", "Approve", "Reject", "Escalate"]
+    )
+    investigation_ids = [
+        key for key in reversed(investigations)
+        if (not query or query in str(investigations[key].get("alert_id", "")).casefold()
+            or query in key.casefold())
+        and (review_filter == "All" or
+             analyst_decisions.get(key, {}).get("analyst_decision", "Pending")
+             == review_filter)
+    ]
+    st.caption("Metrics cover all investigations; the filters apply to the history below.")
+    if not investigation_ids:
+        st.info("No investigations match these filters.")
+        return
     rows = []
 
     for investigation_id in investigation_ids:
@@ -462,6 +513,8 @@ def show_history():
         st.caption(
             f"Decision recorded at: {saved_review.get('recorded_at', '')}"
         )
+        st.write("**Analyst notes**")
+        st.text(saved_review.get("analyst_notes") or "No notes recorded.")
     else:
         st.info("This investigation is waiting for analyst review.")
         show_review_form(selected_id, "history")
